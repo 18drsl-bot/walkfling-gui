@@ -1,0 +1,284 @@
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local Environment = getgenv and getgenv() or _G
+
+-- Unload previous script
+if Environment.WalkflingUnload then
+    Environment.WalkflingUnload()
+end
+
+local Character
+local Root
+local Humanoid
+
+local walkflinging = false
+local unloaded = false
+local loopId = 0
+local connections = {}
+
+local originalCanCollide = true
+local originalWalkSpeed = 16
+local originalJumpPower = 50
+local originalJumpHeight = 7.2
+local originalAutoRotate = true
+
+local function AddConnection(connection)
+    table.insert(connections, connection)
+    return connection
+end
+
+local function UpdateCharacter(character)
+    Character = character
+    Root = character:WaitForChild("HumanoidRootPart")
+    Humanoid = character:WaitForChild("Humanoid")
+
+    originalCanCollide = Root.CanCollide
+    originalWalkSpeed = Humanoid.WalkSpeed
+    originalJumpPower = Humanoid.JumpPower
+    originalJumpHeight = Humanoid.JumpHeight
+    originalAutoRotate = Humanoid.AutoRotate
+
+    -- Recover from the previous script's Physics state
+    Humanoid.PlatformStand = false
+    Humanoid.Sit = false
+
+    if Humanoid.Health > 0 then
+        Humanoid:ChangeState(
+            Enum.HumanoidStateType.Running
+        )
+    end
+end
+
+UpdateCharacter(
+    LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+)
+
+-- Remove old GUI
+local oldGui = LocalPlayer.PlayerGui:FindFirstChild(
+    "WalkflingGUI"
+)
+
+if oldGui then
+    oldGui:Destroy()
+end
+
+-- GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "WalkflingGUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0, 200, 0, 100)
+Frame.Position = UDim2.new(0.5, -100, 0.5, -50)
+Frame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+Frame.Active = true
+Frame.Draggable = true
+Frame.Parent = ScreenGui
+
+local Corner = Instance.new("UICorner")
+Corner.CornerRadius = UDim.new(0, 10)
+Corner.Parent = Frame
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 40)
+Title.BackgroundTransparency = 1
+Title.Text = "WALKFLING"
+Title.TextColor3 = Color3.new(1, 1, 1)
+Title.TextSize = 18
+Title.Font = Enum.Font.GothamBold
+Title.Parent = Frame
+
+local Toggle = Instance.new("TextButton")
+Toggle.Size = UDim2.new(0, 170, 0, 40)
+Toggle.Position = UDim2.new(0.5, -85, 0, 48)
+Toggle.BackgroundColor3 = Color3.fromRGB(200, 40, 40)
+Toggle.Text = "OFF"
+Toggle.TextColor3 = Color3.new(1, 1, 1)
+Toggle.TextSize = 18
+Toggle.Font = Enum.Font.GothamBold
+Toggle.Parent = Frame
+
+local ToggleCorner = Instance.new("UICorner")
+ToggleCorner.CornerRadius = UDim.new(0, 8)
+ToggleCorner.Parent = Toggle
+
+local function UpdateToggle()
+    if walkflinging then
+        Toggle.Text = "ON"
+        Toggle.BackgroundColor3 = Color3.fromRGB(40, 200, 70)
+    else
+        Toggle.Text = "OFF"
+        Toggle.BackgroundColor3 = Color3.fromRGB(200, 40, 40)
+    end
+end
+
+-- Restore movement
+local function RestoreMovement()
+    if not Root or not Root.Parent then
+        return
+    end
+
+    Root.AssemblyLinearVelocity = Vector3.zero
+    Root.AssemblyAngularVelocity = Vector3.zero
+    Root.CanCollide = originalCanCollide
+
+    if Humanoid and Humanoid.Health > 0 then
+        Humanoid.PlatformStand = false
+        Humanoid.Sit = false
+        Humanoid.AutoRotate = originalAutoRotate
+
+        Humanoid.WalkSpeed = originalWalkSpeed
+        Humanoid.JumpPower = originalJumpPower
+        Humanoid.JumpHeight = originalJumpHeight
+
+        Humanoid:ChangeState(
+            Enum.HumanoidStateType.Running
+        )
+    end
+end
+
+local function StopWalkfling()
+    walkflinging = false
+
+    -- Cancel the old loop
+    loopId += 1
+
+    RestoreMovement()
+    UpdateToggle()
+end
+
+-- Unload
+local function Unload()
+    if unloaded then return end
+
+    StopWalkfling()
+    unloaded = true
+
+    for _, connection in ipairs(connections) do
+        connection:Disconnect()
+    end
+
+    table.clear(connections)
+
+    if ScreenGui then
+        ScreenGui:Destroy()
+    end
+
+    if Environment.WalkflingUnload == Unload then
+        Environment.WalkflingUnload = nil
+    end
+end
+
+Environment.WalkflingUnload = Unload
+
+-- Walkfling
+local function StartWalkfling()
+    if unloaded or walkflinging then
+        return
+    end
+
+    if not Root or not Root.Parent then
+        return
+    end
+
+    walkflinging = true
+    loopId += 1
+
+    local currentLoop = loopId
+    local currentRoot = Root
+
+    UpdateToggle()
+
+    currentRoot.CanCollide = false
+
+    -- Do not force Physics state.
+    -- This allows normal walking and jumping.
+
+    task.spawn(function()
+        while walkflinging
+            and not unloaded
+            and currentLoop == loopId
+            and currentRoot == Root
+            and currentRoot.Parent do
+
+            RunService.Heartbeat:Wait()
+
+            if not walkflinging
+                or unloaded
+                or currentLoop ~= loopId then
+                break
+            end
+
+            local vel = currentRoot.AssemblyLinearVelocity
+
+            currentRoot.AssemblyLinearVelocity =
+                vel * 10000 + Vector3.new(0, 10000, 0)
+
+            RunService.RenderStepped:Wait()
+
+            if not walkflinging
+                or unloaded
+                or currentLoop ~= loopId then
+                break
+            end
+
+            currentRoot.AssemblyLinearVelocity = vel
+
+            RunService.Stepped:Wait()
+
+            if not walkflinging
+                or unloaded
+                or currentLoop ~= loopId then
+                break
+            end
+
+            currentRoot.AssemblyLinearVelocity =
+                vel + Vector3.new(0, 0.1, 0)
+        end
+
+        if currentLoop == loopId then
+            StopWalkfling()
+        end
+    end)
+end
+
+-- Toggle button
+AddConnection(Toggle.MouseButton1Click:Connect(function()
+    if unloaded then return end
+
+    if walkflinging then
+        StopWalkfling()
+    else
+        StartWalkfling()
+    end
+end))
+
+-- Respawn handling
+AddConnection(LocalPlayer.CharacterAdded:Connect(function(character)
+    walkflinging = false
+    loopId += 1
+
+    UpdateCharacter(character)
+    UpdateToggle()
+end))
+
+-- Death handling
+local function ConnectDeath()
+    AddConnection(Humanoid.Died:Connect(function()
+        if not unloaded then
+            StopWalkfling()
+        end
+    end))
+end
+
+ConnectDeath()
+
+AddConnection(LocalPlayer.CharacterAdded:Connect(function()
+    if not unloaded then
+        ConnectDeath()
+    end
+end))
